@@ -1,3 +1,78 @@
+/*
+  Dam control dashboard v6 (ESP32 DevKit V1)
+  ONE page at 192.168.4.1 with the controls and the animated 3D model together.
+  NEW in v5: I2C LCD (level, river tank, generator mV, state), red LED + 16 ohm speaker alarm while water is released.
+  Libraries: Adafruit INA219, LiquidCrystal I2C (Frank de Brabander).
+  NEW in v4: over the USB cable the ESP32 sends one status line every 0.5 s and accepts commands,
+  so the GitHub web page can connect with its Connect ESP32 (USB) button.
+  Commands (also work in the Serial Monitor, press Enter): pumpon pumpoff valveopen valveclose auto manual  (or p / s)
+  Page 1 (/)    : control buttons and live numbers
+  Page 2 (/3d)  : animated 3D model, the water wheel turns when the generator makes voltage
+  - ESP32 makes its own WiFi:  name PumpedStorage   password 12345678
+  - Open  http://192.168.4.1  in the browser of your phone or PC
+  - Buttons: Pump ON/OFF, Valve OPEN/CLOSE, Manual / Auto valve
+  - Shows level, valve, pump, generator mV and mA
+  Safety stops that always stay on (even in manual):
+    pump stops at full tank / overflow / after 120 s / if the level sensor fails / if the river tank is low,
+    pump and valve are never on together.
+  Wiring: same as the drawing (HC-SR04, 2-channel relay IN1=GPIO19 valve, IN2=GPIO18 pump, INA219).
+  Library needed: "Adafruit INA219" (Tools > Manage Libraries). WiFi and WebServer come with the ESP32 board package.
+*/
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include <Adafruit_INA219.h>
+#include <LiquidCrystal_I2C.h>   // library: "LiquidCrystal I2C" by Frank de Brabander
+
+// ---------- pins ----------
+const uint8_t PIN_TRIG        = 25;
+const uint8_t PIN_ECHO        = 26;    // through 1k + 2k divider
+const uint8_t PIN_RELAY_VALVE = 19;    // relay IN1
+const uint8_t PIN_RELAY_PUMP  = 18;    // relay IN2
+const bool    RELAY_ACTIVE_LOW = true; // set false if your relay turns on with HIGH
+
+// ---------- red LED and 16 ohm speaker (alarm) ----------
+const uint8_t PIN_LED_RED = 17;        // GPIO17 -> 220 ohm -> red LED -> GND
+const uint8_t PIN_SPEAKER = 23;        // GPIO23 -> 1k -> NPN transistor driving the speaker
+
+// ---------- river tank (lower tank) water sensor: red analog strip ----------
+const uint8_t PIN_RIVER_SIG = 34;      // S pin (ADC1, fine with WiFi)
+const uint8_t PIN_RIVER_PWR = 32;      // + pin, powered only while reading
+const int RIVER_LOW_RAW = 800;         // below this = not enough water for the pump
+const int RIVER_OK_RAW  = 1200;        // above this = water OK again (gap stops flicker)
+
+// ---------- calibrate on your tank ----------
+const float DIST_EMPTY_CM = 20.0f;     // sensor face to tank bottom
+const float DIST_FULL_CM  = 4.0f;      // sensor face to water when full
+
+// ---------- rules ----------
+const float VALVE_OPEN_PCT  = 50.0f;   // auto mode
+const float VALVE_CLOSE_PCT = 45.0f;
+const float PUMP_STOP_PCT   = 90.0f;
+const float OVERFLOW_PCT    = 95.0f;
+const unsigned long PUMP_MAX_MS   = 120000UL;
+const unsigned long MIN_SWITCH_MS = 2000UL;
+
+const char* AP_NAME = "PumpedStorage";
+const char* AP_PASS = "12345678";
+
+WebServer server(80);
+Adafruit_INA219 inaA(0x41);            // generator board (A0 bridged)
+Adafruit_INA219 inaB(0x40);            // used if only one board is fitted
+Adafruit_INA219* gen = nullptr;
+
+bool valveOn = false, pumpOn = false;
+bool pumpWanted = false, valveWanted = false, autoMode = false;
+unsigned long valveChangeMs = 0, pumpStartMs = 0, msgMs = 0;
+float lastLevel = 0, genMv = 0, genMa = 0;
+bool  lastOk = false;
+String msg = "";
+int riverRaw = 0, lowCount = 0;
+bool riverOk = true;
+LiquidCrystal_I2C* lcd = nullptr;
+unsigned long lastBeep = 0;
+
+const char PAGE[] PROGMEM = R"rawliteral(
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dam dashboard</title>
 <style>
@@ -235,3 +310,240 @@ if(mode==='serial'&&lastData&&Date.now()-lastData>4000)setConn('Connected, no da
 if(location.protocol==='http:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1'){mode='http';S.demo=false;setInterval(poll,1000);poll()}
 setConn();upd();requestAnimationFrame(frame);
 </script></body></html>
+)rawliteral";
+
+// ---------- relays ----------
+void relayWrite(uint8_t pin, bool on) {
+  digitalWrite(pin, (on != RELAY_ACTIVE_LOW) ? HIGH : LOW);
+}
+void setValve(bool on) {
+  if (on != valveOn) { valveOn = on; valveChangeMs = millis(); relayWrite(PIN_RELAY_VALVE, on); }
+}
+void setPump(bool on) {
+  if (on != pumpOn) { pumpOn = on; if (on) pumpStartMs = millis(); relayWrite(PIN_RELAY_PUMP, on); }
+}
+void say(const char* text) { msg = text; msgMs = millis(); }
+
+// ---------- level sensor ----------
+float readDistanceCm() {
+  digitalWrite(PIN_TRIG, LOW);  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH); delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
+  unsigned long us = pulseIn(PIN_ECHO, HIGH, 30000UL);
+  if (us == 0) return -1.0f;
+  return us * 0.0343f / 2.0f;
+}
+bool medianDistance(float &out) {            // median of 5 readings
+  float s[5]; int n = 0;
+  for (int i = 0; i < 5; i++) {
+    float d = readDistanceCm();
+    if (d >= 2.0f && d <= 200.0f) s[n++] = d;
+    delay(30);
+  }
+  if (n < 3) return false;
+  for (int i = 1; i < n; i++) { float k = s[i]; int j = i - 1;
+    while (j >= 0 && s[j] > k) { s[j + 1] = s[j]; j--; } s[j + 1] = k; }
+  out = s[n / 2];
+  return true;
+}
+float distToPct(float d) {
+  return constrain((DIST_EMPTY_CM - d) / (DIST_EMPTY_CM - DIST_FULL_CM) * 100.0f, 0.0f, 100.0f);
+}
+
+// ---------- river tank sensor ----------
+void readRiver() {
+  digitalWrite(PIN_RIVER_PWR, HIGH);
+  delay(20);                                       // let the strip settle
+  long sum = 0;
+  for (int i = 0; i < 10; i++) sum += analogRead(PIN_RIVER_SIG);
+  digitalWrite(PIN_RIVER_PWR, LOW);                // off between readings: slows corrosion
+  riverRaw = sum / 10;
+  if (riverRaw < RIVER_LOW_RAW) { if (lowCount < 3) lowCount++; }
+  else if (riverRaw > RIVER_OK_RAW) lowCount = 0;
+  riverOk = (lowCount < 3);                        // low must last about 1.5 s
+}
+
+// ---------- web ----------
+void handlePage() { server.send(200, "text/html", PAGE); }
+
+void buildStatus(char* buf, size_t n) {
+  snprintf(buf, n,
+    "{\"level\":%.1f,\"ok\":%s,\"valve\":%s,\"pump\":%s,\"auto\":%s,\"mv\":%.1f,\"ma\":%.2f,\"river\":%d,\"rok\":%s,\"msg\":\"%s\"}",
+    lastLevel, lastOk ? "true" : "false", valveOn ? "true" : "false", pumpOn ? "true" : "false",
+    autoMode ? "true" : "false", genMv, genMa, riverRaw, riverOk ? "true" : "false", msg.c_str());
+}
+
+void handleStatus() {
+  char buf[280];
+  buildStatus(buf, sizeof(buf));
+  server.send(200, "application/json", buf);
+}
+
+void runCmd(String x) {
+  if (x == "p") x = "pumpon"; else if (x == "s") x = "pumpoff";
+  if (x == "pumpon") {
+    if (!lastOk)                         say("Cannot pump: level sensor not OK");
+    else if (!riverOk)                   say("Cannot pump: river tank water too low");
+    else if (lastLevel >= PUMP_STOP_PCT) say("Cannot pump: tank is full");
+    else { pumpWanted = true; valveWanted = false; say("Pump ON"); }
+  } else if (x == "pumpoff") {
+    pumpWanted = false; say("Pump OFF");
+  } else if (x == "valveopen") {
+    if (pumpWanted)    say("Stop the pump first");
+    else if (autoMode) say("Switch to Manual valve first");
+    else { valveWanted = true; say("Valve OPEN"); }
+  } else if (x == "valveclose") {
+    if (autoMode) say("Switch to Manual valve first");
+    else { valveWanted = false; say("Valve CLOSED"); }
+  } else if (x == "auto") {
+    autoMode = true;  say("Auto valve: opens above 50%, closes below 45%");
+  } else if (x == "manual") {
+    autoMode = false; valveWanted = valveOn; say("Manual valve");
+  }
+}
+
+void handleCmd() {
+  runCmd(server.arg("x"));
+  server.send(200, "text/plain", "ok");
+}
+
+// ---------- control (runs every 500 ms) ----------
+void control(unsigned long now) {
+  float dist;
+  lastOk = medianDistance(dist);
+  if (lastOk) lastLevel = distToPct(dist);
+
+  if (gen) {
+    genMv = gen->getBusVoltage_V() * 1000.0f + gen->getShuntVoltage_mV();
+    genMa = gen->getCurrent_mA();
+  }
+
+  readRiver();
+
+  if (!lastOk) {                                   // fail safe: everything off
+    if (pumpWanted) say("Level sensor failed: pump stopped");
+    pumpWanted = false; valveWanted = false;
+    setPump(false); setValve(false);
+    return;
+  }
+  if (pumpWanted && lastLevel >= PUMP_STOP_PCT) { pumpWanted = false; say("Pump stopped: tank full"); }
+  if (pumpWanted && pumpOn && now - pumpStartMs > PUMP_MAX_MS) { pumpWanted = false; say("Pump stopped: 120 s limit"); }
+  if (lastLevel >= OVERFLOW_PCT) pumpWanted = false;
+  if (pumpWanted && !riverOk) { pumpWanted = false; say("Pump stopped: river tank water too low"); }
+
+  if (pumpWanted) {                                // pump has priority: valve closes first
+    setValve(false);
+    setPump(true);
+  } else {
+    setPump(false);
+    if (autoMode) {
+      if (now - valveChangeMs >= MIN_SWITCH_MS) {
+        if (!valveOn && lastLevel > VALVE_OPEN_PCT)      setValve(true);
+        else if (valveOn && lastLevel < VALVE_CLOSE_PCT) setValve(false);
+      }
+    } else {
+      setValve(valveWanted);
+    }
+  }
+}
+
+// ---------- speaker, red LED and LCD ----------
+void beep(int freq, int ms) {                      // simple tone, blocks for about ms milliseconds
+  unsigned long half = 500000UL / freq;
+  unsigned long end = micros() + (unsigned long)ms * 1000UL;
+  while ((long)(end - micros()) > 0) {
+    digitalWrite(PIN_SPEAKER, HIGH); delayMicroseconds(half);
+    digitalWrite(PIN_SPEAKER, LOW);  delayMicroseconds(half);
+  }
+}
+
+// Red LED + alarm:
+//   releasing water (valve open): LED stays on, one short beep every 2 s
+//   fault (level sensor failed or tank overflow): LED flashes fast, double beeps
+void updateAlarm(unsigned long now) {
+  bool fault = !lastOk || lastLevel >= OVERFLOW_PCT;
+  if (fault) {
+    digitalWrite(PIN_LED_RED, (now / 150) % 2);
+    if (now - lastBeep > 700UL) { beep(2000, 80); delay(60); beep(2000, 80); lastBeep = now; }
+  } else if (valveOn) {
+    digitalWrite(PIN_LED_RED, HIGH);
+    if (now - lastBeep > 2000UL) { beep(1000, 80); lastBeep = now; }
+  } else {
+    digitalWrite(PIN_LED_RED, LOW);
+  }
+}
+
+void lcdShow() {
+  if (!lcd) return;
+  char l1[17], l2[17];
+  const char* st = !lastOk ? "FAULT  " : (valveOn ? "RELEASE" : (pumpOn ? "PUMPING" : "IDLE   "));
+  snprintf(l1, sizeof(l1), "Lvl %5.1f%% R:%-3s", lastLevel, riverOk ? "OK" : "LOW");
+  snprintf(l2, sizeof(l2), "G:%4.0fmV %-7s", genMv, st);
+  lcd->setCursor(0, 0); lcd->print(l1);
+  lcd->setCursor(0, 1); lcd->print(l2);
+}
+
+// ---------- USB serial commands (from the web page or the Serial Monitor) ----------
+void readSerialCommands() {
+  static char lb[40];
+  static int ln = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (ln > 0) { lb[ln] = 0; runCmd(String(lb)); ln = 0; }
+    } else if (ln < 38) {
+      lb[ln++] = c;
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_RELAY_VALVE, OUTPUT); relayWrite(PIN_RELAY_VALVE, false);
+  pinMode(PIN_RELAY_PUMP,  OUTPUT); relayWrite(PIN_RELAY_PUMP,  false);
+  pinMode(PIN_RIVER_PWR, OUTPUT); digitalWrite(PIN_RIVER_PWR, LOW);
+  pinMode(PIN_TRIG, OUTPUT);
+  pinMode(PIN_ECHO, INPUT);
+  Wire.begin(21, 22);
+  if (inaA.begin())      gen = &inaA;
+  else if (inaB.begin()) gen = &inaB;
+  if (gen) gen->setCalibration_16V_400mA();
+  else Serial.println("WARNING: INA219 not found, generator mV will show 0");
+
+  pinMode(PIN_LED_RED, OUTPUT); digitalWrite(PIN_LED_RED, LOW);
+  pinMode(PIN_SPEAKER, OUTPUT); digitalWrite(PIN_SPEAKER, LOW);
+  uint8_t lcdAddr = 0x27;                           // most I2C LCD backpacks; some use 0x3F
+  Wire.beginTransmission(0x27);
+  if (Wire.endTransmission() != 0) lcdAddr = 0x3F;
+  lcd = new LiquidCrystal_I2C(lcdAddr, 16, 2);
+  lcd->init();
+  lcd->backlight();
+  lcd->setCursor(0, 0); lcd->print("Dam control");
+  lcd->setCursor(0, 1); lcd->print("192.168.4.1");
+
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_NAME, AP_PASS, 1);                // channel 1 (needed later for ESP-NOW)
+  server.on("/", handlePage);
+  server.on("/status", handleStatus);
+  server.on("/cmd", handleCmd);
+  server.begin();
+  Serial.print("Open http://");
+  Serial.println(WiFi.softAPIP());
+}
+
+void loop() {
+  server.handleClient();
+  static unsigned long lastSense = 0;
+  unsigned long now = millis();
+  if (now - lastSense >= 500UL) {
+    lastSense = now;
+    control(now);
+    char sb[280];
+    buildStatus(sb, sizeof(sb));
+    Serial.println(sb);              // one JSON line for the web page
+    lcdShow();
+  }
+  readSerialCommands();
+  updateAlarm(now);
+  if (msg.length() && now - msgMs > 8000UL) msg = "";
+}
