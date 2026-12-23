@@ -1,5 +1,8 @@
 /*
-  Dam control dashboard v3 (ESP32 DevKit V1)
+  Dam control dashboard v4 (ESP32 DevKit V1)
+  NEW in v4: over the USB cable the ESP32 sends one status line every 0.5 s and accepts commands,
+  so the GitHub web page can connect with its Connect ESP32 (USB) button.
+  Commands (also work in the Serial Monitor, press Enter): pumpon pumpoff valveopen valveclose auto manual  (or p / s)
   Page 1 (/)    : control buttons and live numbers
   Page 2 (/3d)  : animated 3D model, the water wheel turns when the generator makes voltage
   - ESP32 makes its own WiFi:  name PumpedStorage   password 12345678
@@ -307,17 +310,21 @@ void readRiver() {
 void handlePage() { server.send(200, "text/html", PAGE); }
 void handle3d()   { server.send(200, "text/html", PAGE3D); }
 
-void handleStatus() {
-  char buf[280];
-  snprintf(buf, sizeof(buf),
+void buildStatus(char* buf, size_t n) {
+  snprintf(buf, n,
     "{\"level\":%.1f,\"ok\":%s,\"valve\":%s,\"pump\":%s,\"auto\":%s,\"mv\":%.1f,\"ma\":%.2f,\"river\":%d,\"rok\":%s,\"msg\":\"%s\"}",
     lastLevel, lastOk ? "true" : "false", valveOn ? "true" : "false", pumpOn ? "true" : "false",
     autoMode ? "true" : "false", genMv, genMa, riverRaw, riverOk ? "true" : "false", msg.c_str());
+}
+
+void handleStatus() {
+  char buf[280];
+  buildStatus(buf, sizeof(buf));
   server.send(200, "application/json", buf);
 }
 
-void handleCmd() {
-  String x = server.arg("x");
+void runCmd(String x) {
+  if (x == "p") x = "pumpon"; else if (x == "s") x = "pumpoff";
   if (x == "pumpon") {
     if (!lastOk)                         say("Cannot pump: level sensor not OK");
     else if (!riverOk)                   say("Cannot pump: river tank water too low");
@@ -337,6 +344,10 @@ void handleCmd() {
   } else if (x == "manual") {
     autoMode = false; valveWanted = valveOn; say("Manual valve");
   }
+}
+
+void handleCmd() {
+  runCmd(server.arg("x"));
   server.send(200, "text/plain", "ok");
 }
 
@@ -380,6 +391,20 @@ void control(unsigned long now) {
   }
 }
 
+// ---------- USB serial commands (from the web page or the Serial Monitor) ----------
+void readSerialCommands() {
+  static char lb[40];
+  static int ln = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (ln > 0) { lb[ln] = 0; runCmd(String(lb)); ln = 0; }
+    } else if (ln < 38) {
+      lb[ln++] = c;
+    }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_RELAY_VALVE, OUTPUT); relayWrite(PIN_RELAY_VALVE, false);
@@ -411,6 +436,10 @@ void loop() {
   if (now - lastSense >= 500UL) {
     lastSense = now;
     control(now);
+    char sb[280];
+    buildStatus(sb, sizeof(sb));
+    Serial.println(sb);              // one JSON line for the web page
   }
+  readSerialCommands();
   if (msg.length() && now - msgMs > 8000UL) msg = "";
 }
