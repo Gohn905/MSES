@@ -1,5 +1,7 @@
 /*
-  Dam control dashboard v4 (ESP32 DevKit V1)
+  Dam control dashboard v5 (ESP32 DevKit V1)
+  NEW in v5: I2C LCD (level, river tank, generator mV, state), red LED + 16 ohm speaker alarm while water is released.
+  Libraries: Adafruit INA219, LiquidCrystal I2C (Frank de Brabander).
   NEW in v4: over the USB cable the ESP32 sends one status line every 0.5 s and accepts commands,
   so the GitHub web page can connect with its Connect ESP32 (USB) button.
   Commands (also work in the Serial Monitor, press Enter): pumpon pumpoff valveopen valveclose auto manual  (or p / s)
@@ -19,6 +21,7 @@
 #include <WebServer.h>
 #include <Wire.h>
 #include <Adafruit_INA219.h>
+#include <LiquidCrystal_I2C.h>   // library: "LiquidCrystal I2C" by Frank de Brabander
 
 // ---------- pins ----------
 const uint8_t PIN_TRIG        = 25;
@@ -26,6 +29,10 @@ const uint8_t PIN_ECHO        = 26;    // through 1k + 2k divider
 const uint8_t PIN_RELAY_VALVE = 19;    // relay IN1
 const uint8_t PIN_RELAY_PUMP  = 18;    // relay IN2
 const bool    RELAY_ACTIVE_LOW = true; // set false if your relay turns on with HIGH
+
+// ---------- red LED and 16 ohm speaker (alarm) ----------
+const uint8_t PIN_LED_RED = 17;        // GPIO17 -> 220 ohm -> red LED -> GND
+const uint8_t PIN_SPEAKER = 23;        // GPIO23 -> 1k -> NPN transistor driving the speaker
 
 // ---------- river tank (lower tank) water sensor: red analog strip ----------
 const uint8_t PIN_RIVER_SIG = 34;      // S pin (ADC1, fine with WiFi)
@@ -61,6 +68,8 @@ bool  lastOk = false;
 String msg = "";
 int riverRaw = 0, lowCount = 0;
 bool riverOk = true;
+LiquidCrystal_I2C* lcd = nullptr;
+unsigned long lastBeep = 0;
 
 const char PAGE[] PROGMEM = R"rawliteral(
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -391,6 +400,42 @@ void control(unsigned long now) {
   }
 }
 
+// ---------- speaker, red LED and LCD ----------
+void beep(int freq, int ms) {                      // simple tone, blocks for about ms milliseconds
+  unsigned long half = 500000UL / freq;
+  unsigned long end = micros() + (unsigned long)ms * 1000UL;
+  while ((long)(end - micros()) > 0) {
+    digitalWrite(PIN_SPEAKER, HIGH); delayMicroseconds(half);
+    digitalWrite(PIN_SPEAKER, LOW);  delayMicroseconds(half);
+  }
+}
+
+// Red LED + alarm:
+//   releasing water (valve open): LED stays on, one short beep every 2 s
+//   fault (level sensor failed or tank overflow): LED flashes fast, double beeps
+void updateAlarm(unsigned long now) {
+  bool fault = !lastOk || lastLevel >= OVERFLOW_PCT;
+  if (fault) {
+    digitalWrite(PIN_LED_RED, (now / 150) % 2);
+    if (now - lastBeep > 700UL) { beep(2000, 80); delay(60); beep(2000, 80); lastBeep = now; }
+  } else if (valveOn) {
+    digitalWrite(PIN_LED_RED, HIGH);
+    if (now - lastBeep > 2000UL) { beep(1000, 80); lastBeep = now; }
+  } else {
+    digitalWrite(PIN_LED_RED, LOW);
+  }
+}
+
+void lcdShow() {
+  if (!lcd) return;
+  char l1[17], l2[17];
+  const char* st = !lastOk ? "FAULT  " : (valveOn ? "RELEASE" : (pumpOn ? "PUMPING" : "IDLE   "));
+  snprintf(l1, sizeof(l1), "Lvl %5.1f%% R:%-3s", lastLevel, riverOk ? "OK" : "LOW");
+  snprintf(l2, sizeof(l2), "G:%4.0fmV %-7s", genMv, st);
+  lcd->setCursor(0, 0); lcd->print(l1);
+  lcd->setCursor(0, 1); lcd->print(l2);
+}
+
 // ---------- USB serial commands (from the web page or the Serial Monitor) ----------
 void readSerialCommands() {
   static char lb[40];
@@ -418,6 +463,17 @@ void setup() {
   if (gen) gen->setCalibration_16V_400mA();
   else Serial.println("WARNING: INA219 not found, generator mV will show 0");
 
+  pinMode(PIN_LED_RED, OUTPUT); digitalWrite(PIN_LED_RED, LOW);
+  pinMode(PIN_SPEAKER, OUTPUT); digitalWrite(PIN_SPEAKER, LOW);
+  uint8_t lcdAddr = 0x27;                           // most I2C LCD backpacks; some use 0x3F
+  Wire.beginTransmission(0x27);
+  if (Wire.endTransmission() != 0) lcdAddr = 0x3F;
+  lcd = new LiquidCrystal_I2C(lcdAddr, 16, 2);
+  lcd->init();
+  lcd->backlight();
+  lcd->setCursor(0, 0); lcd->print("Dam control");
+  lcd->setCursor(0, 1); lcd->print("192.168.4.1");
+
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_NAME, AP_PASS, 1);                // channel 1 (needed later for ESP-NOW)
   server.on("/", handlePage);
@@ -439,7 +495,9 @@ void loop() {
     char sb[280];
     buildStatus(sb, sizeof(sb));
     Serial.println(sb);              // one JSON line for the web page
+    lcdShow();
   }
   readSerialCommands();
+  updateAlarm(now);
   if (msg.length() && now - msgMs > 8000UL) msg = "";
 }
