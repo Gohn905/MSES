@@ -1,7 +1,9 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dam dashboard</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f4f5f7;color:#1c2025;max-width:900px;margin-left:auto;margin-right:auto}
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f4f5f7;color:#1c2025;max-width:1150px;margin-left:auto;margin-right:auto}
+.layout{display:grid;grid-template-columns:1fr;gap:0 14px}
+@media(min-width:900px){.layout{grid-template-columns:minmax(330px,1fr) minmax(380px,1.35fr);align-items:start}}
 h1{font-size:20px;margin:0 0 12px}
 .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 .nav{display:flex;gap:8px;margin-bottom:12px}
@@ -17,15 +19,14 @@ h1{font-size:20px;margin:0 0 12px}
 .badge.on{background:#1a7f4b;color:#fff}.badge.warn{background:#d9731f;color:#fff}
 #cb{padding:8px 14px;border-radius:8px;border:0;background:#1c2025;color:#fff;font-size:15px;cursor:pointer;margin-left:8px}
 #msg{min-height:22px;color:#b3261e}
-canvas{width:100%;height:min(62vh,520px);display:block;border-radius:10px;background:#eef1f5;touch-action:none;cursor:grab}
+canvas{width:100%;height:min(60vh,540px);min-height:320px;display:block;border-radius:10px;background:#eef1f5;touch-action:none;cursor:grab}
 small{color:#5d6672}
 .hud{display:flex;flex-wrap:wrap;gap:8px}
 </style></head><body>
 <h1>Dam dashboard</h1>
 <div class="card"><span class="badge" id="cs">Demo (not connected)</span><button id="cb" onclick="toggleConn()">Connect ESP32 (USB)</button>
 <div style="margin-top:6px"><small id="ch">Use Chrome or Edge on a PC. Plug the ESP32 in with its USB cable, click Connect, then choose its port.</small></div></div>
-<div class="nav"><button class="tab cur" id="t1" onclick="tab(1)">Control</button><button class="tab" id="t2" onclick="tab(2)">3D view</button></div>
-
+<div class="layout">
 <div id="v1">
 <div class="card"><div>Water level</div><div class="big" id="lv">--</div><div class="bar"><div id="bar"></div></div></div>
 <div class="card"><div>Valve: <span class="badge" id="vs">--</span> &nbsp; Pump: <span class="badge" id="ps">--</span> &nbsp; <span class="badge" id="md">--</span></div>
@@ -38,18 +39,19 @@ small{color:#5d6672}
 <div id="msg"></div>
 </div>
 
-<div id="v2" style="display:none">
+<div id="v2">
 <div class="card"><div class="hud"><span class="badge" id="b1">Level --</span><span class="badge" id="b2">Valve --</span><span class="badge" id="b3">Pump --</span><span class="badge" id="b4">Generator --</span><span class="badge" id="b5">River --</span></div></div>
 <div class="card"><canvas id="cv"></canvas><small>Drag to rotate, scroll to zoom. The wheel turns when the generator makes voltage.</small></div>
 </div>
 
+</div>
 <script>
 var cv=document.getElementById('cv'),cx=cv.getContext('2d');
 var yaw=-0.75,pitch=0.32,zoom=1,W=0,H=0;
 var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,ma:0,river:2000,rok:true,msg:'',demo:true};
 var wA=0,wW=0,mode='demo',lastData=0,msgT=0,frameN=0,last=Date.now();
 var E={};
-['lv','bar','vs','ps','md','mv','ma','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch','v1','v2','t1','t2'].forEach(function(id){E[id]=document.getElementById(id)});
+['lv','bar','vs','ps','md','mv','ma','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch'].forEach(function(id){E[id]=document.getElementById(id)});
 var OR=[232,135,58],GR=[138,145,156],GL=[120,170,230],BL=[55,138,221],GN=[26,160,90],RD=[200,60,50],WD=[176,141,87];
 var TL=[29,158,117],WH=[236,236,230],SV=[185,190,198],PB=[30,90,170],RP=[205,35,35],BK=[35,35,38],CB=[40,55,150],CG=[40,190,110],BM=[120,200,255],PG=[170,230,190];
 var FC=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[3,2,6,7],[0,3,7,4],[1,2,6,5]];
@@ -155,9 +157,6 @@ E.b2.textContent='Valve '+(S.valve?'OPEN':'CLOSED');E.b2.className='badge'+(S.va
 E.b3.textContent='Pump '+(S.pump?'ON':'OFF');E.b3.className='badge'+(S.pump?' on':'');
 E.b4.textContent=(g?'GENERATING ':'Generator ')+S.mv.toFixed(0)+' mV';E.b4.className='badge'+(g?' on':'');
 E.b5.textContent='River '+(S.rok?'OK':'LOW');E.b5.className='badge'+(S.rok?' on':' warn')}
-function tab(n){
-E.v1.style.display=n===1?'':'none';E.v2.style.display=n===2?'':'none';
-E.t1.className='tab'+(n===1?' cur':'');E.t2.className='tab'+(n===2?' cur':'')}
 function setConn(text){
 var map={demo:'Demo (not connected)',serial:'Connected via USB',http:'Connected (ESP32 WiFi)'};
 E.cs.textContent=text||map[mode];
