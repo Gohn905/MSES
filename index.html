@@ -30,12 +30,13 @@ small{color:#5d6672}
 <div id="v1">
 <div class="card"><div>Water level</div><div class="big" id="lv">--</div><div class="bar"><div id="bar"></div></div></div>
 <div class="card"><div>Valve: <span class="badge" id="vs">--</span> &nbsp; Pump: <span class="badge" id="ps">--</span> &nbsp; <span class="badge" id="md">--</span></div>
-<div style="margin-top:8px">Generator: <b id="mv">--</b> mV &nbsp; <b id="ma">--</b> mA</div>
+<div style="margin-top:8px">Generator: <b id="mv">--</b> mV &nbsp; <span class="badge" id="tn">--</span></div>
 <div style="margin-top:8px">River tank: <span class="badge" id="rv">--</span> <small id="rr"></small></div></div>
 <div class="card">
 <div class="row"><button class="on" onclick="c('pumpon')">Pump ON</button><button class="off" onclick="c('pumpoff')">Pump OFF</button></div><br>
 <div class="row"><button class="on" onclick="c('valveopen')">Valve OPEN</button><button class="off" onclick="c('valveclose')">Valve CLOSE</button></div><br>
-<div class="row"><button onclick="c('manual')">Manual valve</button><button onclick="c('auto')">Auto valve</button></div></div>
+<div class="row"><button onclick="c('manual')">Manual valve</button><button onclick="c('auto')">Auto valve</button></div><br>
+<div class="row"><button onclick="c('zero')">Zero generator (wheel must be still)</button></div></div>
 <div id="msg"></div>
 </div>
 
@@ -48,10 +49,10 @@ small{color:#5d6672}
 <script>
 var cv=document.getElementById('cv'),cx=cv.getContext('2d');
 var yaw=-0.75,pitch=0.32,zoom=1,W=0,H=0;
-var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,ma:0,river:2000,rok:true,msg:'',demo:true};
+var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,turn:false,river:2000,rok:true,msg:'',demo:true};
 var wA=0,wW=0,mode='demo',lastData=0,msgT=0,frameN=0,last=Date.now();
 var E={};
-['lv','bar','vs','ps','md','mv','ma','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch'].forEach(function(id){E[id]=document.getElementById(id)});
+['lv','bar','vs','ps','md','mv','tn','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch'].forEach(function(id){E[id]=document.getElementById(id)});
 var OR=[232,135,58],GR=[138,145,156],GL=[120,170,230],BL=[55,138,221],GN=[26,160,90],RD=[200,60,50],WD=[176,141,87];
 var TL=[29,158,117],WH=[236,236,230],SV=[185,190,198],PB=[30,90,170],RP=[205,35,35],BK=[35,35,38],CB=[40,55,150],CG=[40,190,110],BM=[120,200,255],PG=[170,230,190];
 var FC=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[3,2,6,7],[0,3,7,4],[1,2,6,5]];
@@ -130,7 +131,7 @@ box(-43,249,41,2,2,16,BK,1);box(-47,249,41,2,2,16,BK,1);
 for(i=0;i<12;i++){var a=wA+i*Math.PI/6,px=45+42*Math.cos(a),py=175+42*Math.sin(a);box(px,py,0,16,3,40,OR,1,a+0.5,px,py)}
 box(45,175,0,12,12,76,GR,1,wA,45,175);
 [-20,20].forEach(function(z){box(45,175,z,92,4,4,OR,1,wA,45,175);box(45,175,z,92,4,4,OR,1,wA+Math.PI/2,45,175)});
-box(45,175,68,30,30,40,S.mv>20?GN:GR,1);
+box(45,175,68,30,30,40,S.turn?GN:GR,1);
 if(S.valve)for(var k=0;k<3;k++){box(30,230-((t*90+k*15)%50),0,5,5,5,BL,1)}}
 function draw(t){
 fit();if(W<10||H<10)return;cx.clearRect(0,0,W,H);scene(t);
@@ -143,13 +144,13 @@ cx.closePath();cx.fillStyle=f.f;cx.fill();
 if(f.e){cx.strokeStyle='rgba(0,0,0,0.3)';cx.lineWidth=0.6;cx.stroke()}})}
 
 function upd(){
-var g=S.mv>20,sfx=S.demo?' (demo)':'';
+var g=!!S.turn,sfx=S.demo?' (demo)':'';
 E.lv.textContent=S.ok?S.level.toFixed(1)+' %':'SENSOR ERROR';
 E.bar.style.width=(S.ok?S.level:0)+'%';
 E.vs.textContent=S.valve?'OPEN':'CLOSED';E.vs.className='badge'+(S.valve?' on':'');
 E.ps.textContent=S.pump?'ON':'OFF';E.ps.className='badge'+(S.pump?' on':'');
 E.md.textContent=S.auto?'AUTO valve':'MANUAL valve';
-E.mv.textContent=S.mv.toFixed(1);E.ma.textContent=S.ma.toFixed(2);
+E.mv.textContent=S.mv.toFixed(1);E.tn.textContent=S.turn?'TURNING':'still';E.tn.className='badge'+(S.turn?' on':'');
 E.rv.textContent=S.rok?'OK':'LOW';E.rv.className='badge'+(S.rok?' on':' warn');E.rr.textContent='raw '+S.river;
 E.msg.textContent=S.msg||'';
 E.b1.textContent='Level '+(S.ok?S.level.toFixed(0)+'%':'ERROR')+sfx;
@@ -205,13 +206,14 @@ else if(x==='valveopen'){if(S.pump)say('Stop the pump first');else if(S.auto)say
 else if(x==='valveclose'){if(S.auto)say('Switch to Manual valve first');else{S.valve=false;say('Valve CLOSED (demo)')}}
 else if(x==='auto'){S.auto=true;say('Auto valve (demo)')}
 else if(x==='manual'){S.auto=false;say('Manual valve (demo)')}
+else if(x==='zero'){say('Generator zeroed (demo)')}
 upd()}
 function demoTick(dt){
 if(mode!=='demo')return;
 if(S.pump){S.level=Math.min(100,S.level+4*dt);if(S.level>=90){S.pump=false;say('Pump stopped: tank full (demo)')}}
 else if(S.valve){S.level=Math.max(0,S.level-2*dt)}
 if(S.auto&&!S.pump){if(!S.valve&&S.level>50)S.valve=true;else if(S.valve&&S.level<45)S.valve=false}
-S.mv=(S.valve&&!S.pump)?Math.round(100+60*Math.sin(Date.now()/400)):0;S.ma=S.mv/22;
+S.turn=!!(S.valve&&!S.pump);S.mv=S.turn?Math.round(60+30*Math.sin(Date.now()/400)):0;
 S.ok=true;S.rok=true;S.demo=true;
 if(S.msg&&Date.now()-msgT>6000)S.msg=''}
 function poll(){
@@ -219,7 +221,7 @@ if(mode!=='http')return;
 fetch('/status').then(function(r){return r.json()}).then(apply).catch(function(){setConn('Connection lost')})}
 function frame(now){
 var dt=Math.min((Date.now()-last)/1000,0.1);last=Date.now();
-var target=S.mv>20?Math.min(9,S.mv/35):0;
+var target=S.turn?Math.min(9,2+Math.abs(S.mv)/15):0;
 wW+=(target-wW)*Math.min(1,dt*3);wA-=wW*dt;
 demoTick(dt);
 if(++frameN%8===0)upd();
