@@ -62,7 +62,7 @@ summary{cursor:pointer;font-weight:600}
 <div class="card"><details><summary>Hardware check (use this if a relay behaves wrongly)</summary>
 <div style="margin-top:10px">Valve relay input pin: <b id="vpl">--</b> &nbsp; Pump relay input pin: <b id="ppl">--</b></div>
 <div style="margin-top:8px">Relay logic: ON when the pin is <b id="alt">--</b></div>
-<div class="row" style="margin-top:10px"><button onclick="c('polarity')">Flip relay logic</button><button onclick="c('zero')">Zero generator (wheel still)</button></div>
+<div class="row" style="margin-top:10px"><button onclick="c('polarity')">Flip relay logic</button><button onclick="c('zero')">Zero generator (wheel still)</button><button onclick="c('riverlow')">Set river LOW limit (lowest safe water)</button></div>
 <small>If a relay is ON when the dashboard says OFF, press Flip relay logic.</small></details></div>
 <div class="card"><b>ESP32 health</b><pre id="hl">Not connected</pre></div>
 <div id="msg"></div>
@@ -201,7 +201,7 @@ if(off){E.pfb.textContent=E.vfb.textContent='Disconnected. This is the last know
 if(S.auto&&!off)E.vfb.textContent='Auto mode is controlling the valve. Choose Manual valve to use this switch.';
 E.mm.className=S.auto?'':'cur';E.ma.className=S.auto?'cur':'';
 E.mv.textContent=S.mv.toFixed(1);E.tn.textContent=S.turn?'TURNING':'still';E.tn.className='badge'+(S.turn?' on':'');
-E.rv.textContent=S.rok?'OK':'LOW';E.rv.className='badge'+(S.rok?' on':' warn');E.rr.textContent='raw '+S.river;
+E.rv.textContent=S.rok?'OK':'LOW';E.rv.className='badge'+(S.rok?' on':' warn');E.rr.textContent='raw '+S.river+(S.rl?', LOW below '+S.rl:'');
 E.vpl.textContent=S.vp?'HIGH':'LOW';E.ppl.textContent=S.pp?'HIGH':'LOW';E.alt.textContent=S.al?'LOW':'HIGH';
 E.msg.textContent=S.msg||'';
 E.b1.textContent='Level '+(S.ok?S.level.toFixed(0)+'%':'ERROR')+sfx;
@@ -228,7 +228,7 @@ function health(d){
 if(d.up===undefined)return;
 if(lastUp>=0&&d.up<lastUp)logLine('ESP32 RESTARTED. Reason: '+d.rst+(d.rst==='POWERON'?' (power loss, reset button or USB port opening)':''));
 lastUp=d.up;
-E.hl.textContent='Program v'+(d.ver||'11 or older')+', running for '+d.up+' s, last start: '+d.rst+'\nStarts: '+d.boots+', brownouts: '+d.bo+', crashes: '+d.cr+'\nLevel sensor: '+levelText(d)+'\nLCD: '+(d.lcd?'OK':'not answering')}
+E.hl.textContent='Program v'+(d.ver||'11 or older')+', running for '+d.up+' s, last start: '+d.rst+'\nStarts: '+d.boots+', brownouts: '+d.bo+', crashes: '+d.cr+'\nLevel sensor: '+levelText(d)+(d.gl?'\nGenerator signal: '+d.gs.toFixed(1)+' mV, turning above '+d.gl.toFixed(1)+' mV':'')+'\nLCD: '+(d.lcd?'OK':'not answering')}
 function apply(d){
 var gap=lastData?Date.now()-lastData:0;
 for(var k in d)S[k]=d[k];
