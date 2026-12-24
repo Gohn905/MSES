@@ -21,6 +21,26 @@ h1{font-size:20px;margin:0 0 12px}
 #msg{min-height:22px;color:#b3261e}
 canvas{width:100%;height:min(60vh,540px);min-height:320px;display:block;border-radius:10px;background:#eef1f5;touch-action:none;cursor:grab}
 small{color:#5d6672}
+.dev{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 12px;border-left:8px solid #c9ced4}
+.dev.on{border-left-color:#1a7f4b}
+.devhead{display:flex;align-items:center;gap:10px;font-size:20px}
+.dot{width:16px;height:16px;border-radius:50%;background:#c9ced4}
+.dev.on .dot{background:#1a7f4b;box-shadow:0 0 0 5px #1a7f4b33}
+.state{font-weight:700;font-size:24px;margin-left:8px;color:#5d6672}
+.dev.on .state{color:#1a7f4b}
+.fb{grid-column:1/-1;font-size:14px;color:#5d6672}
+.sw{position:relative;width:88px;height:48px;display:inline-block}
+.sw input{opacity:0;width:0;height:0}
+.knob{position:absolute;inset:0;background:#9aa3ad;border-radius:48px;transition:.2s;cursor:pointer}
+.knob:before{content:"";position:absolute;width:40px;height:40px;left:4px;top:4px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+.knob{background:#1a7f4b}
+.sw input:checked+.knob:before{transform:translateX(40px)}
+.sw input:disabled+.knob{opacity:.4;cursor:not-allowed}
+.seg{display:flex;gap:8px}
+.seg button{flex:1;padding:12px;border:0;border-radius:10px;background:#dde1e6;color:#1c2025;font-size:16px;cursor:pointer}
+.seg button.cur{background:#1c2025;color:#fff}
+pre{margin:8px 0 0;font-size:13px;color:#5d6672;white-space:pre-wrap;min-height:20px}
+summary{cursor:pointer;font-weight:600}
 .hud{display:flex;flex-wrap:wrap;gap:8px}
 </style></head><body>
 <h1>Dam dashboard</h1>
@@ -29,17 +49,23 @@ small{color:#5d6672}
 <div class="layout">
 <div id="v1">
 <div class="card"><div>Water level</div><div class="big" id="lv">--</div><div class="bar"><div id="bar"></div></div></div>
-<div class="card"><div>Valve: <span class="badge" id="vs">--</span> &nbsp; Pump: <span class="badge" id="ps">--</span> &nbsp; <span class="badge" id="md">--</span></div>
-<div style="margin-top:8px">Generator: <b id="mv">--</b> mV &nbsp; <span class="badge" id="tn">--</span></div>
+<div class="card dev" id="pc"><div class="devhead"><span class="dot"></span><b>PUMP</b><span class="state" id="pst">--</span></div>
+<label class="sw"><input type="checkbox" id="pt" onchange="tog('pump')"><span class="knob"></span></label>
+<div class="fb" id="pfb">--</div></div>
+<div class="card dev" id="vc"><div class="devhead"><span class="dot"></span><b>VALVE</b><span class="state" id="vst">--</span></div>
+<label class="sw"><input type="checkbox" id="vt" onchange="tog('valve')"><span class="knob"></span></label>
+<div class="fb" id="vfb">--</div></div>
+<div class="card"><div class="seg"><button id="mm" onclick="c('manual')">Manual valve</button><button id="ma" onclick="c('auto')">Auto valve</button></div>
+<div style="margin-top:10px">Generator: <b id="mv">--</b> mV &nbsp; <span class="badge" id="tn">--</span></div>
 <div style="margin-top:8px">River tank: <span class="badge" id="rv">--</span> <small id="rr"></small></div></div>
-<div class="card">
-<div class="row"><button class="on" onclick="c('pumpon')">Pump ON</button><button class="off" onclick="c('pumpoff')">Pump OFF</button></div><br>
-<div class="row"><button class="on" onclick="c('valveopen')">Valve OPEN</button><button class="off" onclick="c('valveclose')">Valve CLOSE</button></div><br>
-<div class="row"><button onclick="c('manual')">Manual valve</button><button onclick="c('auto')">Auto valve</button></div><br>
-<div class="row"><button onclick="c('zero')">Zero generator (wheel must be still)</button></div></div>
+<div class="card"><b>Command log</b><pre id="lg">No commands yet</pre></div>
+<div class="card"><details><summary>Hardware check (use this if a relay behaves wrongly)</summary>
+<div style="margin-top:10px">Valve relay input pin: <b id="vpl">--</b> &nbsp; Pump relay input pin: <b id="ppl">--</b></div>
+<div style="margin-top:8px">Relay logic: ON when the pin is <b id="alt">--</b></div>
+<div class="row" style="margin-top:10px"><button onclick="c('polarity')">Flip relay logic</button><button onclick="c('zero')">Zero generator (wheel still)</button></div>
+<small>If a relay is ON when the dashboard says OFF, press Flip relay logic.</small></details></div>
 <div id="msg"></div>
 </div>
-
 <div id="v2">
 <div class="card"><div class="hud"><span class="badge" id="b1">Level --</span><span class="badge" id="b2">Valve --</span><span class="badge" id="b3">Pump --</span><span class="badge" id="b4">Generator --</span><span class="badge" id="b5">River --</span></div></div>
 <div class="card"><canvas id="cv"></canvas><small>Drag to rotate, scroll to zoom. The wheel turns when the generator makes voltage.</small></div>
@@ -49,10 +75,10 @@ small{color:#5d6672}
 <script>
 var cv=document.getElementById('cv'),cx=cv.getContext('2d');
 var yaw=-0.75,pitch=0.32,zoom=1,W=0,H=0;
-var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,turn:false,river:2000,rok:true,msg:'',demo:true};
+var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,turn:false,river:2000,rok:true,al:true,vp:1,pp:1,msg:'',demo:true};
 var wA=0,wW=0,mode='demo',lastData=0,msgT=0,frameN=0,last=Date.now();
 var E={};
-['lv','bar','vs','ps','md','mv','tn','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch'].forEach(function(id){E[id]=document.getElementById(id)});
+['lv','bar','mv','tn','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch','pc','pst','pt','pfb','vc','vst','vt','vfb','mm','ma','lg','vpl','ppl','alt'].forEach(function(id){E[id]=document.getElementById(id)});
 var OR=[232,135,58],GR=[138,145,156],GL=[120,170,230],BL=[55,138,221],GN=[26,160,90],RD=[200,60,50],WD=[176,141,87];
 var TL=[29,158,117],WH=[236,236,230],SV=[185,190,198],PB=[30,90,170],RP=[205,35,35],BK=[35,35,38],CB=[40,55,150],CG=[40,190,110],BM=[120,200,255],PG=[170,230,190];
 var FC=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[3,2,6,7],[0,3,7,4],[1,2,6,5]];
@@ -143,15 +169,38 @@ f.p.forEach(function(p,i){var sc=base*1400/(1400+p[2]),X=W/2+p[0]*sc,Y=H/2-p[1]*
 cx.closePath();cx.fillStyle=f.f;cx.fill();
 if(f.e){cx.strokeStyle='rgba(0,0,0,0.3)';cx.lineWidth=0.6;cx.stroke()}})}
 
+var pend={pump:null,valve:null},fbt={pump:'Tap the switch to turn the pump ON or OFF',valve:'Tap the switch to open or close the valve'},logArr=[];
+function logLine(t){logArr.unshift(new Date().toLocaleTimeString()+'  '+t);if(logArr.length>6)logArr.pop();E.lg.textContent=logArr.join('\n')}
+function tog(name){
+var sw=name==='pump'?E.pt:E.vt,want=sw.checked;
+var cmd=name==='pump'?(want?'pumpon':'pumpoff'):(want?'valveopen':'valveclose');
+pend[name]={want:want,t:Date.now()};
+logLine('Sent: '+name+' '+(want?(name==='pump'?'ON':'OPEN'):(name==='pump'?'OFF':'CLOSE')));
+(name==='pump'?E.pfb:E.vfb).textContent='Sending command...';
+if(navigator.vibrate)navigator.vibrate(25);
+c(cmd);upd()}
+function dev(name,on,tOn,tOff,k){
+var card=E[k+'c'],st=E[k+'st'],sw=E[k+'t'],fb=E[k+'fb'],pd=pend[name],shown=on;
+card.className='card dev'+(on?' on':'');
+st.textContent=on?tOn:tOff;
+if(pd){
+if(on===pd.want){pend[name]=null;logLine('Confirmed: '+name+' is '+(on?tOn:tOff));fbt[name]='Confirmed by the ESP32 at '+new Date().toLocaleTimeString()}
+else if(Date.now()-pd.t>3000){pend[name]=null;logLine('NOT changed: '+name+' is still '+(on?tOn:tOff)+(S.msg?' ('+S.msg+')':''));fbt[name]='Not changed. '+(S.msg||'No answer from the ESP32')}
+else{shown=pd.want;fb.textContent='Sending command...'}}
+if(!pend[name])fb.textContent=fbt[name];
+sw.checked=shown}
 function upd(){
 var g=!!S.turn,sfx=S.demo?' (demo)':'';
 E.lv.textContent=S.ok?S.level.toFixed(1)+' %':'SENSOR ERROR';
 E.bar.style.width=(S.ok?S.level:0)+'%';
-E.vs.textContent=S.valve?'OPEN':'CLOSED';E.vs.className='badge'+(S.valve?' on':'');
-E.ps.textContent=S.pump?'ON':'OFF';E.ps.className='badge'+(S.pump?' on':'');
-E.md.textContent=S.auto?'AUTO valve':'MANUAL valve';
+dev('pump',S.pump,'ON','OFF','p');
+dev('valve',S.valve,'OPEN','CLOSED','v');
+E.vt.disabled=!!S.auto;
+if(S.auto)E.vfb.textContent='Auto mode is controlling the valve. Choose Manual valve to use this switch.';
+E.mm.className=S.auto?'':'cur';E.ma.className=S.auto?'cur':'';
 E.mv.textContent=S.mv.toFixed(1);E.tn.textContent=S.turn?'TURNING':'still';E.tn.className='badge'+(S.turn?' on':'');
 E.rv.textContent=S.rok?'OK':'LOW';E.rv.className='badge'+(S.rok?' on':' warn');E.rr.textContent='raw '+S.river;
+E.vpl.textContent=S.vp?'HIGH':'LOW';E.ppl.textContent=S.pp?'HIGH':'LOW';E.alt.textContent=S.al?'LOW':'HIGH';
 E.msg.textContent=S.msg||'';
 E.b1.textContent='Level '+(S.ok?S.level.toFixed(0)+'%':'ERROR')+sfx;
 E.b2.textContent='Valve '+(S.valve?'OPEN':'CLOSED');E.b2.className='badge'+(S.valve?' on':'');
@@ -207,6 +256,7 @@ else if(x==='valveclose'){if(S.auto)say('Switch to Manual valve first');else{S.v
 else if(x==='auto'){S.auto=true;say('Auto valve (demo)')}
 else if(x==='manual'){S.auto=false;say('Manual valve (demo)')}
 else if(x==='zero'){say('Generator zeroed (demo)')}
+else if(x==='polarity'){S.al=!S.al;S.pump=false;S.valve=false;say('Relay logic flipped (demo)')}
 upd()}
 function demoTick(dt){
 if(mode!=='demo')return;
@@ -214,7 +264,7 @@ if(S.pump){S.level=Math.min(100,S.level+4*dt);if(S.level>=90){S.pump=false;say('
 else if(S.valve){S.level=Math.max(0,S.level-2*dt)}
 if(S.auto&&!S.pump){if(!S.valve&&S.level>50)S.valve=true;else if(S.valve&&S.level<45)S.valve=false}
 S.turn=!!(S.valve&&!S.pump);S.mv=S.turn?Math.round(60+30*Math.sin(Date.now()/400)):0;
-S.ok=true;S.rok=true;S.demo=true;
+S.ok=true;S.rok=true;S.demo=true;S.vp=S.valve?(S.al?0:1):(S.al?1:0);S.pp=S.pump?(S.al?0:1):(S.al?1:0);
 if(S.msg&&Date.now()-msgT>6000)S.msg=''}
 function poll(){
 if(mode!=='http')return;
