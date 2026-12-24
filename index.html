@@ -216,11 +216,19 @@ E.cs.className='badge'+(mode==='demo'?'':(mode==='off'||quiet?' warn':' on'));
 E.cb.textContent=mode==='serial'?'Disconnect':'Connect ESP32 (USB)';
 E.cb.style.display=mode==='http'?'none':'';
 E.ch.style.display=mode==='demo'?'':'none'}
+function levelText(d){
+var e=d.echo||'',n=function(x){return e.split(x).length-1},pat=e?'  ['+e+']':'';
+if(d.good>=3)return d.cm.toFixed(1)+' cm'+(d.ok?'':' (too far for this tank)')+pat;
+var t='only '+d.good+' of 5 echoes'+pat;
+if(n('H')>=2)t+='\n  ECHO stuck HIGH: check sensor GND and the 2k resistor from GPIO26 to GND';
+else if(n('.')>=2)t+='\n  No answer: check 5V, GND, TRIG on 25, ECHO on 26';
+else if(n('F')>=2)t+='\n  Nothing in range: aim it at a flat object';
+return t}
 function health(d){
 if(d.up===undefined)return;
 if(lastUp>=0&&d.up<lastUp)logLine('ESP32 RESTARTED. Reason: '+d.rst+(d.rst==='POWERON'?' (power loss, reset button or USB port opening)':''));
 lastUp=d.up;
-E.hl.textContent='Running for '+d.up+' s, last start: '+d.rst+'\nStarts: '+d.boots+', brownouts: '+d.bo+', crashes: '+d.cr+'\nLevel sensor: '+(d.good>=3?d.cm.toFixed(1)+' cm':'only '+d.good+' of 5 echoes')+'\nLCD: '+(d.lcd?'OK':'not answering')}
+E.hl.textContent='Program v'+(d.ver||'11 or older')+', running for '+d.up+' s, last start: '+d.rst+'\nStarts: '+d.boots+', brownouts: '+d.bo+', crashes: '+d.cr+'\nLevel sensor: '+levelText(d)+'\nLCD: '+(d.lcd?'OK':'not answering')}
 function apply(d){
 var gap=lastData?Date.now()-lastData:0;
 for(var k in d)S[k]=d[k];
