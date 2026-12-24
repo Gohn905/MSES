@@ -64,6 +64,7 @@ summary{cursor:pointer;font-weight:600}
 <div style="margin-top:8px">Relay logic: ON when the pin is <b id="alt">--</b></div>
 <div class="row" style="margin-top:10px"><button onclick="c('polarity')">Flip relay logic</button><button onclick="c('zero')">Zero generator (wheel still)</button></div>
 <small>If a relay is ON when the dashboard says OFF, press Flip relay logic.</small></details></div>
+<div class="card"><b>ESP32 health</b><pre id="hl">Not connected</pre></div>
 <div id="msg"></div>
 </div>
 <div id="v2">
@@ -75,10 +76,10 @@ summary{cursor:pointer;font-weight:600}
 <script>
 var cv=document.getElementById('cv'),cx=cv.getContext('2d');
 var yaw=-0.75,pitch=0.32,zoom=1,W=0,H=0;
-var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,turn:false,river:2000,rok:true,al:true,vp:1,pp:1,msg:'',demo:true};
-var wA=0,wW=0,mode='demo',lastData=0,msgT=0,frameN=0,last=Date.now();
+var S={level:45,ok:true,valve:false,pump:false,auto:false,mv:0,turn:false,river:2000,rok:true,al:false,vp:0,pp:0,msg:'',demo:true};
+var wA=0,wW=0,mode='demo',lastData=0,msgT=0,frameN=0,last=Date.now(),lastUp=-1,quiet=false,misses=0;
 var E={};
-['lv','bar','mv','tn','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch','pc','pst','pt','pfb','vc','vst','vt','vfb','mm','ma','lg','vpl','ppl','alt'].forEach(function(id){E[id]=document.getElementById(id)});
+['lv','bar','mv','tn','rv','rr','msg','b1','b2','b3','b4','b5','cs','cb','ch','pc','pst','pt','pfb','vc','vst','vt','vfb','mm','ma','lg','vpl','ppl','alt','hl'].forEach(function(id){E[id]=document.getElementById(id)});
 var OR=[232,135,58],GR=[138,145,156],GL=[120,170,230],BL=[55,138,221],GN=[26,160,90],RD=[200,60,50],WD=[176,141,87];
 var TL=[29,158,117],WH=[236,236,230],SV=[185,190,198],PB=[30,90,170],RP=[205,35,35],BK=[35,35,38],CB=[40,55,150],CG=[40,190,110],BM=[120,200,255],PG=[170,230,190];
 var FC=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[3,2,6,7],[0,3,7,4],[1,2,6,5]];
@@ -170,11 +171,11 @@ cx.closePath();cx.fillStyle=f.f;cx.fill();
 if(f.e){cx.strokeStyle='rgba(0,0,0,0.3)';cx.lineWidth=0.6;cx.stroke()}})}
 
 var pend={pump:null,valve:null},fbt={pump:'Tap the switch to turn the pump ON or OFF',valve:'Tap the switch to open or close the valve'},logArr=[];
-function logLine(t){logArr.unshift(new Date().toLocaleTimeString()+'  '+t);if(logArr.length>6)logArr.pop();E.lg.textContent=logArr.join('\n')}
+function logLine(t){logArr.unshift(new Date().toLocaleTimeString()+'  '+t);if(logArr.length>14)logArr.pop();E.lg.textContent=logArr.join('\n')}
 function tog(name){
 var sw=name==='pump'?E.pt:E.vt,want=sw.checked;
 var cmd=name==='pump'?(want?'pumpon':'pumpoff'):(want?'valveopen':'valveclose');
-pend[name]={want:want,t:Date.now()};
+pend[name]={want:want,t:Date.now(),cmd:cmd,again:false};
 logLine('Sent: '+name+' '+(want?(name==='pump'?'ON':'OPEN'):(name==='pump'?'OFF':'CLOSE')));
 (name==='pump'?E.pfb:E.vfb).textContent='Sending command...';
 if(navigator.vibrate)navigator.vibrate(25);
@@ -184,9 +185,9 @@ var card=E[k+'c'],st=E[k+'st'],sw=E[k+'t'],fb=E[k+'fb'],pd=pend[name],shown=on;
 card.className='card dev'+(on?' on':'');
 st.textContent=on?tOn:tOff;
 if(pd){
-if(on===pd.want){pend[name]=null;logLine('Confirmed: '+name+' is '+(on?tOn:tOff));fbt[name]='Confirmed by the ESP32 at '+new Date().toLocaleTimeString()}
+if(on===pd.want){pend[name]=null;logLine('Confirmed: '+name+' is '+(on?tOn:tOff));fbt[name]=(mode==='demo'?'Demo only, no real relay was switched. ':'Confirmed by the ESP32 at ')+new Date().toLocaleTimeString()}
 else if(Date.now()-pd.t>3000){pend[name]=null;logLine('NOT changed: '+name+' is still '+(on?tOn:tOff)+(S.msg?' ('+S.msg+')':''));fbt[name]='Not changed. '+(S.msg||'No answer from the ESP32')}
-else{shown=pd.want;fb.textContent='Sending command...'}}
+else{shown=pd.want;fb.textContent='Sending command...';if(!pd.again&&mode!=='demo'&&Date.now()-pd.t>1300){pd.again=true;logLine('No confirmation yet, sending '+name+' again');c(pd.cmd)}}}
 if(!pend[name])fb.textContent=fbt[name];
 sw.checked=shown}
 function upd(){
@@ -195,8 +196,9 @@ E.lv.textContent=S.ok?S.level.toFixed(1)+' %':'SENSOR ERROR';
 E.bar.style.width=(S.ok?S.level:0)+'%';
 dev('pump',S.pump,'ON','OFF','p');
 dev('valve',S.valve,'OPEN','CLOSED','v');
-E.vt.disabled=!!S.auto;
-if(S.auto)E.vfb.textContent='Auto mode is controlling the valve. Choose Manual valve to use this switch.';
+var off=mode==='off';E.pt.disabled=off;E.vt.disabled=off||!!S.auto;E.mm.disabled=E.ma.disabled=off;
+if(off){E.pfb.textContent=E.vfb.textContent='Disconnected. This is the last known state, not live.'}
+if(S.auto&&!off)E.vfb.textContent='Auto mode is controlling the valve. Choose Manual valve to use this switch.';
 E.mm.className=S.auto?'':'cur';E.ma.className=S.auto?'cur':'';
 E.mv.textContent=S.mv.toFixed(1);E.tn.textContent=S.turn?'TURNING':'still';E.tn.className='badge'+(S.turn?' on':'');
 E.rv.textContent=S.rok?'OK':'LOW';E.rv.className='badge'+(S.rok?' on':' warn');E.rr.textContent='raw '+S.river;
@@ -208,30 +210,44 @@ E.b3.textContent='Pump '+(S.pump?'ON':'OFF');E.b3.className='badge'+(S.pump?' on
 E.b4.textContent=(g?'GENERATING ':'Generator ')+S.mv.toFixed(0)+' mV';E.b4.className='badge'+(g?' on':'');
 E.b5.textContent='River '+(S.rok?'OK':'LOW');E.b5.className='badge'+(S.rok?' on':' warn')}
 function setConn(text){
-var map={demo:'Demo (not connected)',serial:'Connected via USB',http:'Connected (ESP32 WiFi)'};
+var map={demo:'Demo (not connected)',serial:'Connected via USB',http:'Connected (ESP32 WiFi)',off:'DISCONNECTED from ESP32'};
 E.cs.textContent=text||map[mode];
-E.cs.className='badge'+(mode==='demo'?'':' on');
+E.cs.className='badge'+(mode==='demo'?'':(mode==='off'||quiet?' warn':' on'));
 E.cb.textContent=mode==='serial'?'Disconnect':'Connect ESP32 (USB)';
 E.cb.style.display=mode==='http'?'none':'';
 E.ch.style.display=mode==='demo'?'':'none'}
-function apply(d){for(var k in d)S[k]=d[k];S.demo=false;lastData=Date.now();upd()}
+function health(d){
+if(d.up===undefined)return;
+if(lastUp>=0&&d.up<lastUp)logLine('ESP32 RESTARTED. Reason: '+d.rst+(d.rst==='POWERON'?' (power loss, reset button or USB port opening)':''));
+lastUp=d.up;
+E.hl.textContent='Running for '+d.up+' s, last start: '+d.rst+'\nStarts: '+d.boots+', brownouts: '+d.bo+', crashes: '+d.cr+'\nLevel sensor: '+(d.good>=3?d.cm.toFixed(1)+' cm':'only '+d.good+' of 5 echoes')+'\nLCD: '+(d.lcd?'OK':'not answering')}
+function apply(d){
+var gap=lastData?Date.now()-lastData:0;
+for(var k in d)S[k]=d[k];
+S.demo=false;lastData=Date.now();misses=0;
+if(gap>2500)logLine('Data back after a gap of '+(gap/1000).toFixed(1)+' s');
+if(quiet||E.cs.textContent.indexOf('waiting')>=0){quiet=false;setConn()}
+health(d);upd()}
 var rbuf='';
 function feed(t){
 rbuf+=t;var i;
 while((i=rbuf.indexOf('\n'))>=0){
 var line=rbuf.slice(0,i).trim();rbuf=rbuf.slice(i+1);
 if(line.charAt(0)==='{'){try{apply(JSON.parse(line))}catch(e){}}}}
-var port=null,writer=null,reader=null,keep=false,opening=false;
+var port=null,writer=null,reader=null,keep=false,opening=false,byUser=false,openedAt=0;
 async function connectSerial(){
 if(!('serial' in navigator)){setConn('Web Serial needs Chrome or Edge on a PC');return}
 try{await openPort(await navigator.serial.requestPort())}
 catch(e){setConn('No port chosen')}}
+function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
 async function openPort(p){
 if(port||opening)return;
 opening=true;
 try{
 try{await p.open({baudRate:115200})}catch(e){if(e.name!=='InvalidStateError')throw e}
-writer=p.writable.getWriter();port=p;keep=true;lastData=0;rbuf='';
+try{await p.setSignals({dataTerminalReady:false,requestToSend:false})}catch(e){}
+writer=p.writable.getWriter();port=p;keep=true;lastData=0;rbuf='';quiet=false;openedAt=Date.now();
+fbt.pump='Tap the switch to turn the pump ON or OFF';fbt.valve='Tap the switch to open or close the valve';
 mode='serial';S.demo=false;setConn('Connected, waiting for data');
 readLoop()
 }catch(e){setConn('Port busy: close Serial Monitor and other dashboard tabs, or replug the ESP32')}
@@ -240,26 +256,34 @@ async function readLoop(){
 var dec=new TextDecoder();
 while(keep&&port.readable){
 reader=port.readable.getReader();
-try{while(true){var r=await reader.read();if(r.done)break;feed(dec.decode(r.value,{stream:true}))}}catch(e){}
+try{while(true){var r=await reader.read();if(r.done)break;feed(dec.decode(r.value,{stream:true}))}}catch(e){logLine('USB read error: '+e.name)}
 reader.releaseLock()}
 try{await writer.abort()}catch(e){}
 try{writer.releaseLock()}catch(e){}
 try{await port.close()}catch(e){}
-reader=null;writer=null;port=null;keep=false;mode='demo';S.demo=true;
-logLine('Disconnected from ESP32');setConn()}
+reader=null;writer=null;port=null;keep=false;quiet=false;pend.pump=pend.valve=null;
+if(byUser){byUser=false;mode='demo';S.demo=true;S.pump=S.valve=false;lastUp=-1;E.hl.textContent='Not connected';logLine('You disconnected')}
+else{mode='off';logLine('USB LINK DROPPED. Trying to reconnect...')}
+setConn();upd();
+if(mode==='off')reopen()}
+async function reopen(){
+for(var i=0;i<20&&mode==='off';i++){
+await wait(1000);
+if(mode!=='off'||opening)continue;
+try{var ps=await navigator.serial.getPorts();if(ps.length===1)await openPort(ps[0])}catch(e){}}}
 function toggleConn(){
-if(mode==='serial'){keep=false;if(reader)reader.cancel().catch(function(){})}else connectSerial()}
+if(mode==='serial'){byUser=true;keep=false;if(reader)reader.cancel().catch(function(){})}else connectSerial()}
 function send(x){
 var w=writer;if(!w)return;
-w.write(new TextEncoder().encode(x+'\n')).catch(function(){
+w.write(new TextEncoder().encode('\n'+x+'\n')).catch(function(){
 if(writer!==w||!keep)return;
 try{w.releaseLock()}catch(e){}
-if(port.writable)writer=port.writable.getWriter();else toggleConn()})}
-if('serial' in navigator)navigator.serial.addEventListener('connect',function(e){openPort(e.target)});
+if(port&&port.writable)writer=port.writable.getWriter();else{keep=false;if(reader)reader.cancel().catch(function(){})}})}
+if('serial' in navigator)navigator.serial.addEventListener('connect',function(e){wait(400).then(function(){openPort(e.target)})});
 function c(x){
 if(mode==='serial')send(x)
-else if(mode==='http'){fetch('/cmd?x='+x).then(poll)}
-else demoCmd(x)}
+else if(mode==='http'){fetch('/cmd?x='+x).then(poll).catch(function(){logLine('WiFi: command did not get through')})}
+else if(mode==='demo')demoCmd(x)}
 function say(t){S.msg=t;msgT=Date.now()}
 function demoCmd(x){
 if(x==='pumpon'){S.pump=true;S.valve=false;say('Pump ON (demo)')}
@@ -281,7 +305,7 @@ S.ok=true;S.rok=true;S.demo=true;S.vp=S.valve?(S.al?0:1):(S.al?1:0);S.pp=S.pump?
 if(S.msg&&Date.now()-msgT>6000)S.msg=''}
 function poll(){
 if(mode!=='http')return;
-fetch('/status').then(function(r){return r.json()}).then(apply).catch(function(){setConn('Connection lost')})}
+fetch('/status').then(function(r){return r.json()}).then(apply).catch(function(){if(++misses>=3&&!quiet){quiet=true;setConn('Connection lost, retrying')}})}
 function frame(now){
 var dt=Math.min((Date.now()-last)/1000,0.1);last=Date.now();
 var target=S.turn?Math.min(9,2+Math.abs(S.mv)/15):0;
@@ -296,7 +320,7 @@ yaw+=(e.clientX-drag[0])*0.01;pitch=Math.max(-0.2,Math.min(1.3,pitch+(e.clientY-
 cv.addEventListener('pointerup',function(){drag=null});
 cv.addEventListener('wheel',function(e){e.preventDefault();zoom=Math.max(0.5,Math.min(2.5,zoom*(1-e.deltaY*0.001)))},{passive:false});
 setInterval(function(){
-if(mode==='serial'&&lastData&&Date.now()-lastData>4000)setConn('Connected, no data (press reset on the ESP32)')},1000);
+if(mode==='serial'&&!quiet&&Date.now()-(lastData||openedAt)>4000){quiet=true;logLine('No data for 4 s, USB port still open');setConn('USB open, but no data from the ESP32')}},1000);
 if(location.protocol==='http:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1'){mode='http';S.demo=false;setInterval(poll,1000);poll()}
 setConn();upd();requestAnimationFrame(frame);
 </script></body></html>
