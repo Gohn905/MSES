@@ -228,12 +228,18 @@ S.demo=false;lastData=Date.now();misses=0;
 if(gap>2500)logLine('Data back after a gap of '+(gap/1000).toFixed(1)+' s');
 if(quiet||E.cs.textContent.indexOf('waiting')>=0){quiet=false;setConn()}
 health(d);upd()}
-var rbuf='';
+var rbuf='',lastRaw='';
+function rawLine(t){
+t=t.replace(/[^ -~]/g,'').slice(0,90);
+if(t.length<4||t===lastRaw)return;
+lastRaw=t;logLine('ESP32 says: '+t);
+if(/waiting for download/i.test(t))logLine('>> ESP32 is in upload mode. Press its EN (RST) button once.');
+if(/brownout/i.test(t))logLine('>> ESP32 supply voltage dropped. Check its power.')}
 function feed(t){
 rbuf+=t;var i;
 while((i=rbuf.indexOf('\n'))>=0){
 var line=rbuf.slice(0,i).trim();rbuf=rbuf.slice(i+1);
-if(line.charAt(0)==='{'){try{apply(JSON.parse(line))}catch(e){}}}}
+if(line.charAt(0)==='{'){try{apply(JSON.parse(line))}catch(e){}}else rawLine(line)}}
 var port=null,writer=null,reader=null,keep=false,opening=false,byUser=false,openedAt=0;
 async function connectSerial(){
 if(!('serial' in navigator)){setConn('Web Serial needs Chrome or Edge on a PC');return}
@@ -245,7 +251,6 @@ if(port||opening)return;
 opening=true;
 try{
 try{await p.open({baudRate:115200})}catch(e){if(e.name!=='InvalidStateError')throw e}
-try{await p.setSignals({dataTerminalReady:false,requestToSend:false})}catch(e){}
 writer=p.writable.getWriter();port=p;keep=true;lastData=0;rbuf='';quiet=false;openedAt=Date.now();
 fbt.pump='Tap the switch to turn the pump ON or OFF';fbt.valve='Tap the switch to open or close the valve';
 mode='serial';S.demo=false;setConn('Connected, waiting for data');
@@ -320,7 +325,7 @@ yaw+=(e.clientX-drag[0])*0.01;pitch=Math.max(-0.2,Math.min(1.3,pitch+(e.clientY-
 cv.addEventListener('pointerup',function(){drag=null});
 cv.addEventListener('wheel',function(e){e.preventDefault();zoom=Math.max(0.5,Math.min(2.5,zoom*(1-e.deltaY*0.001)))},{passive:false});
 setInterval(function(){
-if(mode==='serial'&&!quiet&&Date.now()-(lastData||openedAt)>4000){quiet=true;logLine('No data for 4 s, USB port still open');setConn('USB open, but no data from the ESP32')}},1000);
+if(mode==='serial'&&!quiet&&Date.now()-(lastData||openedAt)>4000){quiet=true;logLine('No data for 4 s, USB port still open');setConn('USB open, but no status data. Press EN (RST) on the ESP32')}},1000);
 if(location.protocol==='http:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1'){mode='http';S.demo=false;setInterval(poll,1000);poll()}
 setConn();upd();requestAnimationFrame(frame);
 </script></body></html>
