@@ -221,30 +221,43 @@ rbuf+=t;var i;
 while((i=rbuf.indexOf('\n'))>=0){
 var line=rbuf.slice(0,i).trim();rbuf=rbuf.slice(i+1);
 if(line.charAt(0)==='{'){try{apply(JSON.parse(line))}catch(e){}}}}
-var port=null,writer=null,reader=null;
+var port=null,writer=null,reader=null,keep=false,opening=false;
 async function connectSerial(){
 if(!('serial' in navigator)){setConn('Web Serial needs Chrome or Edge on a PC');return}
+try{await openPort(await navigator.serial.requestPort())}
+catch(e){setConn('No port chosen')}}
+async function openPort(p){
+if(port||opening)return;
+opening=true;
 try{
-port=await navigator.serial.requestPort();
-await port.open({baudRate:115200});
-writer=port.writable.getWriter();
+try{await p.open({baudRate:115200})}catch(e){if(e.name!=='InvalidStateError')throw e}
+writer=p.writable.getWriter();port=p;keep=true;lastData=0;rbuf='';
 mode='serial';S.demo=false;setConn('Connected, waiting for data');
 readLoop()
-}catch(e){port=null;setConn(e.name==='NotFoundError'?'No port chosen':'Could not open the port (close the Arduino Serial Monitor)')}}
+}catch(e){setConn('Port busy: close Serial Monitor and other dashboard tabs, or replug the ESP32')}
+finally{opening=false}}
 async function readLoop(){
 var dec=new TextDecoder();
+while(keep&&port.readable){
 reader=port.readable.getReader();
-try{
-while(true){var r=await reader.read();if(r.done)break;feed(dec.decode(r.value,{stream:true}))}
-}catch(e){}
-try{reader.releaseLock()}catch(e){}
+try{while(true){var r=await reader.read();if(r.done)break;feed(dec.decode(r.value,{stream:true}))}}catch(e){}
+reader.releaseLock()}
+try{await writer.abort()}catch(e){}
 try{writer.releaseLock()}catch(e){}
 try{await port.close()}catch(e){}
-reader=null;writer=null;port=null;mode='demo';S.demo=true;setConn()}
+reader=null;writer=null;port=null;keep=false;mode='demo';S.demo=true;
+logLine('Disconnected from ESP32');setConn()}
 function toggleConn(){
-if(mode==='serial'){if(reader)reader.cancel()}else connectSerial()}
+if(mode==='serial'){keep=false;if(reader)reader.cancel().catch(function(){})}else connectSerial()}
+function send(x){
+var w=writer;if(!w)return;
+w.write(new TextEncoder().encode(x+'\n')).catch(function(){
+if(writer!==w||!keep)return;
+try{w.releaseLock()}catch(e){}
+if(port.writable)writer=port.writable.getWriter();else toggleConn()})}
+if('serial' in navigator)navigator.serial.addEventListener('connect',function(e){openPort(e.target)});
 function c(x){
-if(mode==='serial'){if(writer)writer.write(new TextEncoder().encode(x+'\n'))}
+if(mode==='serial')send(x)
 else if(mode==='http'){fetch('/cmd?x='+x).then(poll)}
 else demoCmd(x)}
 function say(t){S.msg=t;msgT=Date.now()}
